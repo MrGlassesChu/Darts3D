@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>暗夜飛鏢 3D | Night Darts</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;700&family=Noto+Sans+TC:wght@300;400;700&display=swap" rel="stylesheet">
+
+    <!-- React & ReactDOM (UMD) -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    
+    <!-- Babel Standalone (Compiles JSX in browser) -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #050505;
+            color: #e5e5e5;
+            overflow: hidden;
+            user-select: none;
+        }
+        .font-display { font-family: 'Cinzel', serif; }
+        .font-chinese { font-family: 'Noto Sans TC', sans-serif; }
+        
+        /* 3D Scene */
+        .scene-container {
+            perspective: 1200px;
+            transform-style: preserve-3d;
+        }
+        
+        .dartboard-shadow {
+            box-shadow: 0 0 50px rgba(0,0,0,0.9), 0 20px 60px rgba(0,0,0,0.8);
+        }
+        
+        /* Animations */
+        @keyframes sway {
+            0%, 100% { transform: translateX(-50%) rotate(-2deg); }
+            50% { transform: translateX(-50%) rotate(2deg); }
+        }
+        .hand-sway { animation: sway 4s ease-in-out infinite; }
+
+        @keyframes throwDart {
+            0% { transform: translate(-50%, 0) scale(1); opacity: 1; }
+            50% { transform: translate(-50%, -20vh) scale(0.6); }
+            100% { transform: translate(var(--target-x), var(--target-y)) scale(0.15); opacity: 1; }
+        }
+        .flying-dart { animation: throwDart 0.45s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards; }
+
+        @keyframes fall {
+            0% { transform: translateY(-100vh) rotate(0deg); opacity: 1; }
+            100% { transform: translateY(100vh) rotate(720deg); opacity: 0; }
+        }
+        .confetti-piece {
+            position: absolute;
+            width: 10px; height: 20px;
+            opacity: 0;
+        }
+        
+        /* Hide Scrollbar */
+        ::-webkit-scrollbar { width: 0px; background: transparent; }
+    </style>
+<script type="importmap">
+{
+  "imports": {
+    "@google/genai": "https://esm.sh/@google/genai@^1.35.0",
+    "react": "https://esm.sh/react@^19.2.3",
+    "react/": "https://esm.sh/react@^19.2.3/",
+    "vite": "https://esm.sh/vite@^7.3.1",
+    "@vitejs/plugin-react": "https://esm.sh/@vitejs/plugin-react@^5.1.2"
+  }
+}
+</script>
+<link rel="stylesheet" href="/index.css">
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        // --- 1. ICONS (SVG Components to avoid dependency issues) ---
+        const IconBase = ({ children, className }) => (
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>{children}</svg>
+        );
+        const Trophy = (props) => <IconBase {...props}><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></IconBase>;
+        const Target = (props) => <IconBase {...props}><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></IconBase>;
+        const Info = (props) => <IconBase {...props}><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></IconBase>;
+        const Medal = (props) => <IconBase {...props}><path d="M7.21 15 2.66 7.14a2 2 0 0 1 .13-2.2L4.4 2.8A2 2 0 0 1 6 2h12a2 2 0 0 1 1.6.8l1.6 2.14a2 2 0 0 1 .14 2.2L16.79 15"/><path d="M11 12 5.12 2.2"/><path d="m13 12 5.88-9.8"/><path d="M8 7h8"/><circle cx="12" cy="17" r="5"/><path d="M12 18v-2h-.5"/></IconBase>;
+        const ThumbsUp = (props) => <IconBase {...props}><path d="M7 10v12"/><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2h0a3.13 3.13 0 0 1 3 3.88Z"/></IconBase>;
+        const Frown = (props) => <IconBase {...props}><circle cx="12" cy="12" r="10"/><path d="M16 16s-1.5-2-4-2-4 2-4 2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/></IconBase>;
+        const ChevronRight = (props) => <IconBase {...props}><path d="m9 18 6-6-6-6"/></IconBase>;
+        const Hash = (props) => <IconBase {...props}><line x1="4" x2="20" y1="9" y2="9"/><line x1="4" x2="20" y1="15" y2="15"/><line x1="10" x2="8" y1="3" y2="21"/><line x1="16" x2="14" y1="3" y2="21"/></IconBase>;
+        const CircleIcon = (props) => <IconBase {...props}><circle cx="12" cy="12" r="10"/></IconBase>;
+        const Disc = (props) => <IconBase {...props}><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></IconBase>;
+
+        // --- 2. GAME CONSTANTS & LOGIC ---
+        const { useState, useEffect, useRef } = React;
+
+        const INITIAL_SCORE = 501;
+        const GamePhase = { INTRO: 'INTRO', TUTORIAL: 'TUTORIAL', PLAYING: 'PLAYING', GAME_OVER: 'GAME_OVER' };
+        const PlayerType = { USER: 'USER', AI: 'AI' };
+        
+        const SECTORS = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
+        const R_INNER_BULL = 6.4; 
+        const R_OUTER_BULL = 16;
+        const R_TRIPLE_INNER = 98;
+        const R_TRIPLE_OUTER = 108;
+        const R_DOUBLE_INNER = 160;
+        const R_DOUBLE_OUTER = 170;
+
+        const calculateScore = (x, y, boardRadius) => {
+            const scale = R_DOUBLE_OUTER / boardRadius;
+            const dx = x * scale;
+            const dy = y * scale;
+            const distance = Math.hypot(dx, dy);
+
+            if (distance < R_INNER_BULL) return { value: 50, multiplier: 1, label: 'BULL' };
+            if (distance < R_OUTER_BULL) return { value: 25, multiplier: 1, label: '25' };
+            if (distance > R_DOUBLE_OUTER) return { value: 0, multiplier: 0, label: 'MISS' };
+
+            let angle = Math.atan2(dy, dx); 
+            let degrees = angle * (180 / Math.PI) + 90;
+            if (degrees < 0) degrees += 360;
+
+            const sectorIndex = Math.floor((degrees + 9) / 18) % 20;
+            const baseScore = SECTORS[sectorIndex];
+            let multiplier = 1;
+            let labelPrefix = '';
+
+            if (distance >= R_TRIPLE_INNER && distance <= R_TRIPLE_OUTER) {
+                multiplier = 3; labelPrefix = 'T';
+            } else if (distance >= R_DOUBLE_INNER && distance <= R_DOUBLE_OUTER) {
+                multiplier = 2; labelPrefix = 'D';
+            }
+            return { value: baseScore, multiplier, label: `${labelPrefix}${baseScore}` };
+        };
+
+        const simulateAIThrow = (currentScore) => {
+            let targetAngle = -Math.PI / 2;
+            let targetRadius = 0.6;
+            const getSectorAngle = (score) => {
+                const idx = SECTORS.indexOf(score);
+                return idx === -1 ? -Math.PI/2 : -Math.PI/2 + (idx * (Math.PI/10));
+            };
+
+            if (currentScore > 60) {
+                targetAngle = getSectorAngle(20); targetRadius = 0.605;
+            } else if (currentScore === 50) {
+                targetAngle = 0; targetRadius = 0;
+            } else if (currentScore <= 40 && currentScore % 2 === 0) {
+                targetAngle = getSectorAngle(currentScore / 2); targetRadius = 0.97;
+            } else {
+                targetAngle = getSectorAngle(currentScore % 2 !== 0 ? 1 : 20); targetRadius = 0.5;
+            }
+
+            targetAngle += (Math.random() - 0.5) * 0.12;
+            targetRadius += (Math.random() - 0.5) * 0.08;
+            
+            const randNormal = () => {
+                let u = 0, v = 0;
+                while(u === 0) u = Math.random(); 
+                while(v === 0) v = Math.random();
+                return Math.sqrt( -2.0 * Math.log( u ) ) * Math.cos( 2.0 * Math.PI * v );
+            };
+            
+            const a = targetAngle + (randNormal() * 0.15);
+            const r = Math.max(0, targetRadius + (randNormal() * 0.10));
+            return { x: Math.cos(a) * r, y: Math.sin(a) * r };
+        };
+
+        // --- 3. COMPONENTS ---
+        const Dartboard = () => {
+            const CX = 200, CY = 200;
+            const renderSectors = () => SECTORS.map((value, index) => {
+                const angleStep = 18;
+                const startAngle = (index * angleStep) - 9 - 90;
+                const endAngle = startAngle + angleStep;
+                const isBlack = index % 2 === 1;
+                const color1 = isBlack ? '#1a1a1a' : '#f5f5f5';
+                const color2 = isBlack ? '#e11d48' : '#16a34a';
+
+                const arcPath = (rOuter, rInner) => {
+                    const radStart = (startAngle * Math.PI)/180;
+                    const radEnd = (endAngle * Math.PI)/180;
+                    const x1 = CX + rOuter * Math.cos(radStart), y1 = CY + rOuter * Math.sin(radStart);
+                    const x2 = CX + rOuter * Math.cos(radEnd), y2 = CY + rOuter * Math.sin(radEnd);
+                    const x3 = CX + rInner * Math.cos(radEnd), y3 = CY + rInner * Math.sin(radEnd);
+                    const x4 = CX + rInner * Math.cos(radStart), y4 = CY + rInner * Math.sin(radStart);
+                    return `M ${x1} ${y1} A ${rOuter} ${rOuter} 0 0 1 ${x2} ${y2} L ${x3} ${y3} A ${rInner} ${rInner} 0 0 0 ${x4} ${y4} Z`;
+                };
+
+                const textRad = 190;
+                const midRad = ((startAngle + 9) * Math.PI) / 180;
+                const tx = CX + textRad * Math.cos(midRad);
+                const ty = CY + textRad * Math.sin(midRad);
+
+                return (
+                    <g key={value}>
+                        <path d={arcPath(160, 108)} fill={color1} stroke="#555" strokeWidth="1" />
+                        <path d={arcPath(170, 160)} fill={color2} stroke="#555" strokeWidth="1" />
+                        <path d={arcPath(98, 16)} fill={color1} stroke="#555" strokeWidth="1" />
+                        <path d={arcPath(108, 98)} fill={color2} stroke="#555" strokeWidth="1" />
+                        <text x={tx} y={ty} fill="#d4af37" fontSize="14" fontWeight="bold" textAnchor="middle" dominantBaseline="middle" transform={`rotate(${90 + ((startAngle+9))}, ${tx}, ${ty})`}>{value}</text>
+                    </g>
+                );
+            });
+            
+            return (
+                <svg viewBox="0 0 400 400" className="w-full h-full drop-shadow-2xl">
+                    <circle cx={CX} cy={CY} r="195" fill="#111" stroke="#333" strokeWidth="4" />
+                    {renderSectors()}
+                    <circle cx={CX} cy={CY} r={16} fill="#16a34a" stroke="#aaa" strokeWidth="1" />
+                    <circle cx={CX} cy={CY} r={6.4} fill="#e11d48" stroke="#aaa" strokeWidth="1" />
+                </svg>
+            );
+        };
+
+        const ConfettiRain = () => {
+            const [pieces, setPieces] = useState([]);
+            useEffect(() => {
+                setPieces(Array.from({ length: 50 }).map((_, i) => ({
+                    id: i, left: Math.random() * 100 + '%', delay: Math.random() * 2 + 's', duration: 3 + Math.random() * 2 + 's',
+                    bg: ['#fcd34d', '#f87171', '#60a5fa', '#34d399'][Math.floor(Math.random() * 4)]
+                })));
+            }, []);
+            return (
+                <div className="absolute inset-0 pointer-events-none overflow-hidden z-40">
+                    {pieces.map((p) => (
+                        <div key={p.id} className="confetti-piece" style={{ left: p.left, backgroundColor: p.bg, animation: `fall ${p.duration} linear infinite`, animationDelay: p.delay }} />
+                    ))}
+                </div>
+            );
+        };
+
+        // --- 4. MAIN APP LOGIC ---
+        const App = () => {
+            const [gameState, setGameState] = useState({
+                phase: GamePhase.INTRO,
+                userScore: INITIAL_SCORE,
+                aiScore: INITIAL_SCORE,
+                currentTurn: PlayerType.USER,
+                dartsRemaining: 3,
+                winner: null,
+                history: [],
+                aiMessage: "準備好輸了嗎？"
+            });
+
+            const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
+            const [aimSway, setAimSway] = useState({ x: 0, y: 0 });
+            const [dartsOnBoard, setDartsOnBoard] = useState([]);
+            const [lastThrow, setLastThrow] = useState(null);
+            
+            const swayFrameRef = useRef(0);
+            const audioContextRef = useRef(null);
+
+            // Audio
+            useEffect(() => {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (AudioCtx) audioContextRef.current = new AudioCtx();
+            }, []);
+
+            const playSound = (type) => {
+                if (!audioContextRef.current) return;
+                const ctx = audioContextRef.current;
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.connect(gain); gain.connect(ctx.destination);
+                const now = ctx.currentTime;
+
+                if (type === 'throw') {
+                    osc.type = 'triangle'; osc.frequency.setValueAtTime(200, now); osc.frequency.exponentialRampToValueAtTime(50, now + 0.1);
+                    gain.gain.setValueAtTime(0.1, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+                    osc.start(); osc.stop(now + 0.1);
+                } else if (type === 'hit') {
+                    osc.type = 'square'; osc.frequency.setValueAtTime(100, now);
+                    gain.gain.setValueAtTime(0.1, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.05);
+                    osc.start(); osc.stop(now + 0.05);
+                } else if (type === 'win') {
+                    [440, 554, 659, 880].forEach((freq, i) => {
+                        const o = ctx.createOscillator(); const g = ctx.createGain(); o.connect(g); g.connect(ctx.destination);
+                        o.type = 'sine'; o.frequency.value = freq;
+                        g.gain.setValueAtTime(0.1, now + i*0.1); g.gain.exponentialRampToValueAtTime(0.01, now + i*0.1 + 0.4);
+                        o.start(now + i*0.1); o.stop(now + i*0.1 + 0.4);
+                    });
+                } else if (type === 'lose') {
+                    osc.type = 'sawtooth'; osc.frequency.setValueAtTime(150, now); osc.frequency.linearRampToValueAtTime(80, now + 0.5);
+                    gain.gain.setValueAtTime(0.1, now); gain.gain.linearRampToValueAtTime(0.01, now + 0.5);
+                    osc.start(); osc.stop(now + 0.5);
+                }
+            };
+
+            // Aim Sway
+            useEffect(() => {
+                if (gameState.phase !== GamePhase.PLAYING) return;
+                let time = 0;
+                const animate = () => {
+                    time += 0.02;
+                    setAimSway({ 
+                        x: Math.sin(time) * 10 + Math.cos(time * 2.3) * 5, 
+                        y: Math.cos(time * 1.5) * 10 + Math.sin(time * 0.5) * 5 
+                    });
+                    swayFrameRef.current = requestAnimationFrame(animate);
+                };
+                swayFrameRef.current = requestAnimationFrame(animate);
+                return () => cancelAnimationFrame(swayFrameRef.current);
+            }, [gameState.phase]);
+
+            const handleMouseMove = (e) => {
+                if (gameState.phase !== GamePhase.PLAYING || gameState.currentTurn !== PlayerType.USER) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                setMousePos({ 
+                    x: ((e.clientX - rect.left) / rect.width) * 2 - 1, 
+                    y: ((e.clientY - rect.top) / rect.height) * 2 - 1 
+                });
+            };
+
+            const throwDart = async (x, y, player) => {
+                playSound('throw');
+                setLastThrow({ x, y });
+                await new Promise(r => setTimeout(r, 450));
+                playSound('hit');
+                setLastThrow(null);
+
+                const boardRadiusUnits = 170;
+                const hitLog = calculateScore(x * (boardRadiusUnits / 0.35), y * (boardRadiusUnits / 0.35), boardRadiusUnits);
+                hitLog.player = player;
+                
+                setDartsOnBoard(prev => [...prev, { x: 50 + (x * 120), y: 50 + (y * 120), r: Math.random() * 360 }]);
+                updateGameState(hitLog);
+                return hitLog.value * hitLog.multiplier;
+            };
+
+            const getFakeAIBanter = (score, diff) => {
+                const taunts = ["這就是你的實力嗎？", "我閉著眼睛都能贏。", "太簡單了。", "再準一點吧！", "手在抖嗎？"];
+                const praises = ["運氣不錯嘛。", "有點東西。", "居然射中了。", "看來我得認真了。"];
+                const list = score > 40 ? praises : taunts;
+                return list[Math.floor(Math.random() * list.length)];
+            };
+
+            const updateGameState = (hit) => {
+                setGameState(prev => {
+                    let newScore = (prev.currentTurn === PlayerType.USER ? prev.userScore : prev.aiScore);
+                    const points = hit.value * hit.multiplier;
+                    if (newScore - points >= 0 && newScore - points !== 1) newScore -= points;
+
+                    const isWin = newScore === 0;
+                    let nextTurn = isWin ? prev.currentTurn : (prev.dartsRemaining === 1 ? (prev.currentTurn === PlayerType.USER ? PlayerType.AI : PlayerType.USER) : prev.currentTurn);
+                    let nextDarts = isWin ? 0 : (prev.dartsRemaining === 1 ? 3 : prev.dartsRemaining - 1);
+                    
+                    const newState = { ...prev, userScore: prev.currentTurn === PlayerType.USER ? newScore : prev.userScore, aiScore: prev.currentTurn === PlayerType.AI ? newScore : prev.aiScore, currentTurn: nextTurn, dartsRemaining: nextDarts, winner: isWin ? prev.currentTurn : null, history: [hit, ...prev.history].slice(0, 10) };
+
+                    if (!isWin) {
+                        if (nextTurn !== prev.currentTurn) setTimeout(() => setDartsOnBoard([]), 1000);
+                        if (nextTurn === PlayerType.AI && prev.currentTurn === PlayerType.USER) setTimeout(() => runAITurn(newState.aiScore), 1500);
+                        if (prev.currentTurn === PlayerType.USER && (Math.random() > 0.6 || points > 40)) {
+                             const msg = getFakeAIBanter(points, newState.userScore - newState.aiScore);
+                             setGameState(s => ({...s, aiMessage: msg}));
+                        }
+                    } else {
+                        playSound(newState.winner === PlayerType.USER ? 'win' : 'lose');
+                        setGameState(s => ({ ...s, phase: GamePhase.GAME_OVER, winner: newState.winner }));
+                    }
+                    return newState;
+                });
+            };
+
+            const runAITurn = async (startingAiScore) => {
+                let tempScore = startingAiScore;
+                for (let i = 0; i < 3; i++) {
+                    if (tempScore <= 0) break;
+                    await new Promise(r => setTimeout(r, 800 + Math.random() * 800));
+                    const aim = simulateAIThrow(tempScore);
+                    const points = await throwDart(aim.x * 0.35, aim.y * 0.35, PlayerType.AI);
+                    if (tempScore - points >= 0 && tempScore - points !== 1) tempScore -= points;
+                }
+            };
+
+            const startGame = () => {
+                setGameState({ phase: GamePhase.PLAYING, userScore: INITIAL_SCORE, aiScore: INITIAL_SCORE, currentTurn: PlayerType.USER, dartsRemaining: 3, winner: null, history: [], aiMessage: "祝你好運，你會需要的。" });
+                setDartsOnBoard([]);
+            };
+
+            return (
+                <div className="relative w-full h-screen bg-neutral-950 overflow-hidden cursor-crosshair select-none" 
+                     onMouseMove={handleMouseMove} 
+                     onClick={() => gameState.phase === GamePhase.PLAYING && gameState.currentTurn === PlayerType.USER && throwDart(mousePos.x + aimSway.x * 0.001, mousePos.y + aimSway.y * 0.001, PlayerType.USER)}>
+                    
+                    <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-neutral-800/30 via-neutral-950/80 to-black pointer-events-none" />
+                    
+                    {/* HUD */}
+                    <div className="absolute top-0 left-0 w-full p-6 z-20 flex justify-between font-display">
+                        <div className={`flex flex-col items-start ${gameState.currentTurn === PlayerType.USER ? 'opacity-100 scale-105' : 'opacity-60'}`}>
+                            <span className="text-sm text-neutral-500 font-chinese">玩家 (你)</span>
+                            <span className="text-6xl text-amber-500 drop-shadow-lg">{gameState.userScore}</span>
+                            <div className="flex gap-1 mt-2">{[...Array(3)].map((_, i) => <div key={i} className={`w-3 h-3 rounded-full ${gameState.currentTurn === PlayerType.USER && i < gameState.dartsRemaining ? 'bg-amber-500' : 'bg-neutral-800'}`} />)}</div>
+                        </div>
+                        <div className="flex flex-col items-center pt-2">
+                            <div className="text-neutral-700 text-2xl font-bold">VS</div>
+                            <div className="mt-4 text-xs text-neutral-600 bg-black/50 px-3 py-1 rounded border border-neutral-800 font-chinese">{gameState.history.length > 0 ? `上一鏢: ${gameState.history[0].label}` : "開始對決"}</div>
+                        </div>
+                        <div className={`flex flex-col items-end ${gameState.currentTurn === PlayerType.AI ? 'opacity-100 scale-105' : 'opacity-60'}`}>
+                            <span className="text-sm text-neutral-500 font-chinese">對手 (AI)</span>
+                            <span className="text-6xl text-red-500 drop-shadow-lg">{gameState.aiScore}</span>
+                            <div className="flex gap-1 mt-2">{[...Array(3)].map((_, i) => <div key={i} className={`w-3 h-3 rounded-full ${gameState.currentTurn === PlayerType.AI && i < gameState.dartsRemaining ? 'bg-red-500' : 'bg-neutral-800'}`} />)}</div>
+                        </div>
+                    </div>
+
+                    {/* AI Message */}
+                    {gameState.aiMessage && <div className="absolute top-32 right-8 max-w-xs animate-in slide-in-from-right fade-in duration-500 z-10 font-chinese"><div className="bg-neutral-800 text-neutral-200 p-4 rounded-xl border border-neutral-700 shadow-xl"><p className="text-sm italic">"{gameState.aiMessage}"</p></div></div>}
+
+                    {/* Scene */}
+                    <div className="scene-container w-full h-full flex items-center justify-center">
+                        <div className="relative w-[400px] h-[400px] md:w-[500px] md:h-[500px] transition-transform duration-100 ease-out" style={{ transform: `rotateX(10deg) translateZ(-50px)` }}>
+                            <div className="absolute inset-0 rounded-full bg-black dartboard-shadow" />
+                            <Dartboard />
+                            {dartsOnBoard.map((dart, i) => (
+                                <div key={i} className="absolute w-2 h-2 bg-neutral-200 rounded-full shadow-sm z-30" style={{ left: `${dart.x}%`, top: `${dart.y}%`, transform: `translate(-50%, -50%) rotate(${dart.r}deg)` }}>
+                                    <div className="absolute -top-10 left-1/2 w-1 h-12 bg-gradient-to-t from-neutral-800 to-amber-700 -translate-x-1/2 origin-bottom transform -rotate-x-45 pointer-events-none">
+                                        <div className="absolute top-0 -left-2 w-5 h-6 bg-red-700 -skew-y-12 opacity-90"></div>
+                                        <div className="absolute top-0 -right-2 w-5 h-6 bg-red-700 skew-y-12 opacity-90"></div>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    {/* Hand & Dart */}
+                    {lastThrow && <div className="flying-dart fixed bottom-0 left-1/2 w-4 h-24 bg-gradient-to-t from-neutral-300 to-neutral-900 z-50 pointer-events-none" style={{ '--target-x': `${(lastThrow.x * 200)}px`, '--target-y': `${(lastThrow.y * 200) - 300}px` }}><div className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-8 bg-red-600 rounded-sm transform rotate-45"></div></div>}
+                    
+                    <div className={`absolute bottom-0 left-1/2 w-64 h-96 transition-transform duration-100 ease-out pointer-events-none hand-sway z-40 ${gameState.currentTurn !== PlayerType.USER ? 'translate-y-full opacity-0' : 'translate-y-10 opacity-100'}`} style={{ transform: `translateX(-50%) translate(${aimSway.x * 2}px, ${aimSway.y * 2}px) rotate(${mousePos.x * 5}deg)` }}>
+                        <svg viewBox="0 0 200 400" className="w-full h-full drop-shadow-2xl filter brightness-75 contrast-125">
+                            <defs><linearGradient id="skin" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stopColor="#c58c85" /><stop offset="50%" stopColor="#dcbbb7" /><stop offset="100%" stopColor="#c58c85" /></linearGradient></defs>
+                            <path d="M 60 400 L 70 250 L 130 250 L 140 400 Z" fill="url(#skin)" />
+                            <path d="M 70 250 Q 60 200 80 180 L 120 180 Q 140 200 130 250 Z" fill="url(#skin)" />
+                            <ellipse cx="85" cy="210" rx="15" ry="25" transform="rotate(-20 85 210)" fill="#c58c85" />
+                            <rect x="96" y="80" width="8" height="140" fill="#333" />
+                            <path d="M 96 80 L 100 40 L 104 80 Z" fill="#aaa" />
+                            <path d="M 90 220 L 100 220 L 100 270 L 90 260 Z" fill="#b91c1c" />
+                            <path d="M 110 220 L 100 220 L 100 270 L 110 260 Z" fill="#b91c1c" />
+                        </svg>
+                    </div>
+
+                    {gameState.currentTurn === PlayerType.USER && <div className="fixed pointer-events-none w-8 h-8 border border-white/30 rounded-full z-50 mix-blend-difference" style={{ left: `calc(50% + ${mousePos.x * 50}vw)`, top: `calc(50% + ${mousePos.y * 50}vh)`, transform: 'translate(-50%, -50%)' }}><div className="absolute top-1/2 left-1/2 w-1 h-1 bg-red-500 rounded-full -translate-x-1/2 -translate-y-1/2"></div></div>}
+
+                    {/* Overlays */}
+                    {gameState.phase === GamePhase.INTRO && <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/90 z-50 p-8 text-center animate-in fade-in duration-700"><h1 className="font-chinese text-6xl text-amber-500 mb-4 font-bold">暗夜飛鏢</h1><p className="text-neutral-300 font-chinese text-lg mb-8">準備好與 AI 對決 501 了嗎？</p><button onClick={() => setGameState(p => ({...p, phase: GamePhase.TUTORIAL}))} className="px-10 py-4 bg-amber-600 hover:bg-amber-500 text-black font-bold text-xl rounded transition-all">進入競技場</button></div>}
+                    
+                    {gameState.phase === GamePhase.TUTORIAL && <div className="absolute inset-0 z-50 bg-neutral-950/95 p-8 flex flex-col items-center justify-center font-chinese overflow-y-auto"><h2 className="text-3xl font-bold text-amber-500 mb-6">計分規則</h2><div className="max-w-4xl grid grid-cols-1 md:grid-cols-2 gap-8 text-left bg-neutral-900/50 p-6 rounded-lg"><div className="space-y-4 text-neutral-300"><div className="flex gap-3"><CircleIcon className="text-red-500" /> <span>最外圈：<strong className="text-red-500">雙倍 (x2)</strong>。最後必須射中此處歸零。</span></div><div className="flex gap-3"><Disc className="text-green-500" /> <span>中間圈：<strong className="text-green-500">三倍 (x3)</strong>。得分關鍵。</span></div><div className="flex gap-3"><Target className="text-amber-500" /> <span>紅心：<strong className="text-amber-500">50分</strong>。</span></div></div><div className="flex flex-col justify-center items-center"><button onClick={startGame} className="px-8 py-3 bg-amber-600 hover:bg-amber-500 text-black font-bold rounded flex items-center gap-2">開始比賽 <ChevronRight /></button></div></div></div>}
+                    
+                    {gameState.phase === GamePhase.GAME_OVER && <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/95 z-50 p-8 text-center font-chinese animate-in zoom-in-95">{gameState.winner === PlayerType.USER && <ConfettiRain />}<h2 className={`text-7xl font-bold mb-4 ${gameState.winner === PlayerType.USER ? 'text-yellow-400' : 'text-neutral-500'}`}>{gameState.winner === PlayerType.USER ? '大獲全勝' : '挑戰失敗'}</h2><button onClick={startGame} className="flex items-center gap-2 px-8 py-4 border-2 border-neutral-500 rounded-full font-bold text-lg hover:bg-neutral-800 transition-all mt-8">{gameState.winner === PlayerType.USER ? '再戰一局' : '再試一次'}</button></div>}
+                </div>
+            );
+        };
+
+        // Render
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+<script type="module" src="/index.tsx"></script>
+</body>
+</html>
